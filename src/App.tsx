@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, History, SlidersHorizontal, Video } from 'lucide-react';
+import { Camera, CameraOff, History, SlidersHorizontal, Video, Volume2 } from 'lucide-react';
 import {
   AlertConfig,
   DEFAULT_CONFIG,
@@ -11,7 +11,6 @@ import {
 } from './types';
 import { useVoiceAlert } from './hooks/useVoiceAlert';
 import { usePersonDetector } from './hooks/usePersonDetector';
-import { unlockAudio } from './utils/audio';
 import { CameraViewport } from './components/CameraViewport';
 import { ControlPanel } from './components/ControlPanel';
 import { EventHistory } from './components/EventHistory';
@@ -92,8 +91,10 @@ export default function App() {
     voices,
     isSupported: isSpeechSupported,
     isSpeaking,
+    speechHealth,
     cooldownRemaining,
     lastSpokenText,
+    unlockAudioOnGesture,
     triggerAlert,
     speakPreview,
     stopSpeaking,
@@ -170,25 +171,27 @@ export default function App() {
     setPresets((prev) => prev.filter((p) => p.id !== id));
   }, []);
 
-  const handleStartCamera = useCallback(async () => {
-    // Unlock audio synthesis during the user's click gesture for mobile/tablet browsers
-    await unlockAudio();
-    await startCamera();
-  }, [startCamera]);
+  const handleStartCamera = useCallback(() => {
+    // CRITICAL: unlock speech synthesis & media audio SYNCHRONOUSLY inside the tap handler
+    unlockAudioOnGesture();
+    void startCamera();
+  }, [startCamera, unlockAudioOnGesture]);
 
   const handleFlipCamera = useCallback(async () => {
+    unlockAudioOnGesture();
     const nextFacing = await toggleFacingMode();
     handleUpdateConfig({ facingMode: nextFacing });
-  }, [handleUpdateConfig, toggleFacingMode]);
+  }, [handleUpdateConfig, toggleFacingMode, unlockAudioOnGesture]);
 
-  const handleSimulateDetection = useCallback(async () => {
-    await unlockAudio();
+  const handleSimulateDetection = useCallback(() => {
     setSimulatedFlash(true);
     window.setTimeout(() => setSimulatedFlash(false), 2800);
-    const spoken = await triggerAlert(Math.max(1, config.minPeopleCount), true);
-    if (spoken) {
-      recordEvent(Math.max(1, config.minPeopleCount), 0.96, spoken, true);
-    }
+    // CRITICAL: dispatch speech synchronously inside the tap gesture (no await before it)
+    void triggerAlert(Math.max(1, config.minPeopleCount), true).then((spoken) => {
+      if (spoken) {
+        recordEvent(Math.max(1, config.minPeopleCount), 0.96, spoken, true);
+      }
+    });
   }, [config.minPeopleCount, recordEvent, triggerAlert]);
 
   const handleNavClick = (section: MobileSection) => {
@@ -283,6 +286,30 @@ export default function App() {
 
       {/* Main Responsive Workspace */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-24 lg:pb-12">
+        {(speechHealth === 'blocked_or_silent' || speechHealth === 'unsupported') && (
+          <div
+            role="status"
+            className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 rounded-2xl border border-amber-400/30 bg-amber-500/10 text-amber-100"
+          >
+            <div className="space-y-0.5 text-xs sm:text-sm">
+              <p className="font-medium text-amber-200">
+                Áudio de voz bloqueado ou sem resposta neste navegador
+              </p>
+              <p className="text-amber-100/80 leading-relaxed">
+                Verifique o volume de mídia e o modo silencioso do celular. Se abriu pelo WhatsApp ou Instagram, toque nos três pontinhos e selecione Abrir no Chrome ou Safari.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => speakPreview()}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-400 text-slate-950 font-semibold text-xs hover:bg-amber-300 transition-colors flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Volume2 className="w-4 h-4 shrink-0" />
+              Testar áudio
+            </button>
+          </div>
+        )}
+
         {/* Desktop 2-column split (12 cols) | Mobile switches sections without unmounting camera */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Left Column: Optical Monitor */}
